@@ -1,0 +1,73 @@
+{
+  "name": "vscode-sp-debug-helper",
+  "displayName": "SP Debug Helper",
+  "description": "คลิก CodeLens ตอน debug paused เพื่อ copy DECLARE+EXEC จาก Dapper DynamicParameters",
+  "version": "0.0.1",
+  "publisher": "gofive-internal",
+  "private": true,
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Debuggers",
+    "Other"
+  ],
+  "activationEvents": [
+    "onLanguage:csharp",
+    "onDebug"
+  ],
+  "main": "./out/extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "spDebugHelper.copyParams",
+        "title": "SP Debug: Copy DECLARE+EXEC จาก params (live)"
+      }
+    ],
+    "configuration": {
+      "title": "SP Debug Helper",
+      "properties": {
+        "spDebugHelper.candidateVariableNames": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "param",
+            "dapperParam",
+            "parameters",
+            "dynamicParam",
+            "dbParam",
+            "p"
+          ],
+          "description": "ชื่อตัวแปร DynamicParameters ที่ extension จะค้นหาใน scope ตามลำดับ"
+        },
+        "spDebugHelper.showCodeLens": {
+          "type": "boolean",
+          "default": true,
+          "description": "แสดง CodeLens บนบรรทัด QueryAsync/Execute* (ปิดถ้ารำคาญ)"
+        },
+        "spDebugHelper.showCodeLensWhenNotPaused": {
+          "type": "boolean",
+          "default": false,
+          "description": "แสดง CodeLens ตลอดเวลา (default: แสดงเฉพาะตอน debug paused)"
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p .",
+    "watch": "tsc -p . -w",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "package": "vsce package",
+    "vscode:prepublish": "npm run compile"
+  },
+  "devDependencies": {
+    "@types/node": "^20.0.0",
+    "@types/vscode": "^1.85.0",
+    "@vscode/vsce": "^3.0.0",
+    "typescript": "^5.4.0",
+    "vitest": "^1.6.0"
+  }
+}

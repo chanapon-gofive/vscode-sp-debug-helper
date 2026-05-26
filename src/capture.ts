@@ -21,7 +21,7 @@ type EvalResponse = { result: string; type?: string; variablesReference?: number
 const COMMAND_TEXT_REGEX = /commandText\s*[:=]\s*"((?:[^"\\]|\\.)*)"/;
 const SCAN_LINES = 50;
 
-const NAME_DELIMITER = '';
+const NAME_DELIMITER = ',';
 
 let logChannel: vscode.OutputChannel | null = null;
 export function setLogChannel(c: vscode.OutputChannel): void {
@@ -251,6 +251,9 @@ function looksLikeEvalGarbage(s: string): boolean {
     s.startsWith('Evaluation of method') ||
     s.startsWith('error CS') ||
     s.includes('<Unknown>') ||
+    s.includes('threw an exception') ||
+    s.includes('KeyNotFoundException') ||
+    s.includes('NotSupportedException') ||
     s === 'Cannot evaluate expression'
   );
 }

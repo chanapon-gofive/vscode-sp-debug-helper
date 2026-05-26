@@ -2,7 +2,7 @@
   "name": "vscode-sp-debug-helper",
   "displayName": "SP Debug Helper",
   "description": "คลิก CodeLens ตอน debug paused เพื่อ copy DECLARE+EXEC จาก Dapper DynamicParameters",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "publisher": "gofive-internal",
   "private": true,
   "engines": {

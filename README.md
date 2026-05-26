@@ -3,6 +3,48 @@
 VS Code extension สำหรับ **copy DECLARE+EXEC จาก Dapper `DynamicParameters` ตอน debug paused** ในไม่กี่คลิก
 ออกแบบมาเฉพาะสำหรับ codebase ที่ใช้ Dapper + `CommandType.StoredProcedure` (เช่น empeo-api)
 
+## Demo
+
+> **TODO:** บันทึก gif/วิดีโอสาธิตและวางที่ `docs/demo.gif` แล้วลบ note นี้
+>
+> วิธีง่ายๆ ที่บันทึก demo gif:
+> - **Kap** (free, macOS) — https://getkap.co — record → export gif
+> - **CleanShot X** (paid, macOS) — record video → "Save as GIF"
+> - **LICEcap** (free, cross-platform) — https://www.cohostsoftware.com/licecap/
+> - เนื้อหา demo แนะนำ (~20 วินาที):
+>   1. เปิดไฟล์ DAL ที่ paused อยู่ที่ breakpoint บน `QueryAsync`
+>   2. ชี้ที่ CodeLens `🔍 Copy DECLARE+EXEC (live)`
+>   3. คลิก → notification เด้ง
+>   4. paste ใน SSMS → SP รันได้
+
+```
+┌──────────────────────────────────────────────────────────────────┐
+│ RecruitmentDAL.cs                                  [debug paused]│
+├──────────────────────────────────────────────────────────────────┤
+│ 1044     commandText: "[emconnect].[Recruitments_GetBadgeSumma…  │
+│ 1045     parameters: param,                                      │
+│ 1046     commandType: CommandType.StoredProcedure,               │
+│ 1047 );                                                          │
+│ 1048                                                             │
+│ 1049    🔍 Copy DECLARE+EXEC (live)  ← คลิกตรงนี้                 │
+│●1050  return await cmd.Connection.QueryFirstOrDefaultAsync<…(    │
+└──────────────────────────────────────────────────────────────────┘
+                              ↓ คลิก
+┌──────────────────────────────────────────────────────────────────┐
+│ ✓ Copy 32 params จาก [emconnect].[Recruitments_GetBadgeSummary]  │
+│   [ แสดง preview ] [ ดู log ]                                     │
+└──────────────────────────────────────────────────────────────────┘
+                              ↓ paste ใน SSMS
+                ┌─────────────────────────────────────┐
+                │ DECLARE @TenantId uniqueidentifier  │
+                │   = 'bfd76a79-e11f-447e-…';         │
+                │ DECLARE @UserId nvarchar(max) = …;  │
+                │ … (อีก 30 ตัว) …                     │
+                │ EXEC [emconnect].[Recruitments_…]   │
+                │     @TenantId = @TenantId, …;       │
+                └─────────────────────────────────────┘
+```
+
 ## ปัญหาที่แก้
 
 เวลา debug API ที่เรียก SP เพื่อ analyze plan ต้อง:
@@ -44,15 +86,26 @@ EXEC [emconnect].[Recruitments_GetBadgeSummary]
 
 ## Install
 
-ยังไม่ publish marketplace — build .vsix แล้ว install เอง
+ยังไม่ publish marketplace — install ผ่าน `.vsix` ที่แนบใน GitHub Release
+
+### วิธีที่ 1: download .vsix จาก Release page (แนะนำสำหรับทีม)
+
+1. ไปที่ **[Releases page](../../releases)** → เลือก version ล่าสุด → ดาวน์โหลด `vscode-sp-debug-helper-X.X.X.vsix`
+2. ติดตั้ง:
+   ```bash
+   code --install-extension ~/Downloads/vscode-sp-debug-helper-0.0.3.vsix --force
+   ```
+3. Reload VS Code (Cmd+Shift+P → `Developer: Reload Window`)
+
+### วิธีที่ 2: build จาก source
 
 ```bash
-git clone <repo> ~/work/vscode-sp-debug-helper
+git clone <repo-url> ~/work/vscode-sp-debug-helper
 cd ~/work/vscode-sp-debug-helper
 npm install
 npm run compile
-npx vsce package        # ได้ vscode-sp-debug-helper-0.0.1.vsix
-code --install-extension vscode-sp-debug-helper-0.0.1.vsix
+npx vsce package        # ได้ vscode-sp-debug-helper-X.X.X.vsix
+code --install-extension vscode-sp-debug-helper-*.vsix --force
 ```
 
 ## Settings

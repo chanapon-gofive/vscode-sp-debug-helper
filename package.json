@@ -2,9 +2,13 @@
   "name": "vscode-sp-debug-helper",
   "displayName": "SP Debug Helper",
   "description": "คลิก CodeLens ตอน debug paused เพื่อ copy DECLARE+EXEC จาก Dapper DynamicParameters",
-  "version": "0.0.3",
+  "version": "0.0.5",
   "publisher": "gofive-internal",
   "private": true,
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/chanapon-gofive/vscode-sp-debug-helper.git"
+  },
   "engines": {
     "vscode": "^1.85.0"
   },
@@ -45,6 +49,27 @@
             "p"
           ],
           "description": "ชื่อตัวแปร DynamicParameters ที่ extension จะค้นหาใน scope ตามลำดับ"
+        },
+        "spDebugHelper.methodNames": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "QueryAsync",
+            "QueryFirstAsync",
+            "QueryFirstOrDefaultAsync",
+            "QuerySingleAsync",
+            "QuerySingleOrDefaultAsync",
+            "ExecuteAsync",
+            "ExecuteScalarAsync",
+            "QueryMultipleAsync",
+            "QueryCommandToListAsync",
+            "QueryCommandFirstOrDefaultAsync",
+            "QueryCommandJsonAsync",
+            "QueryCommandJsonToListAsync"
+          ],
+          "description": "ชื่อ method ที่ extension จะติด CodeLens ให้ (เพิ่ม custom extension method ของทีมได้)"
         },
         "spDebugHelper.showCodeLens": {
           "type": "boolean",

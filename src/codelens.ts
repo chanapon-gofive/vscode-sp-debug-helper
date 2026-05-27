@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 
-const DAPPER_METHODS = [
+export const DEFAULT_METHOD_NAMES = [
+  // standard Dapper
   'QueryAsync',
   'QueryFirstAsync',
   'QueryFirstOrDefaultAsync',
@@ -9,9 +10,22 @@ const DAPPER_METHODS = [
   'ExecuteAsync',
   'ExecuteScalarAsync',
   'QueryMultipleAsync',
+  // empeo custom DbCommand extensions (DataServiceExtensions.cs)
+  'QueryCommandToListAsync',
+  'QueryCommandFirstOrDefaultAsync',
+  'QueryCommandJsonAsync',
+  'QueryCommandJsonToListAsync',
 ];
 
-const PATTERN = new RegExp(`\\.(?:${DAPPER_METHODS.join('|')})\\s*[<(]`, 'g');
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function buildPattern(methods: string[]): RegExp {
+  const names = methods.filter((m) => m.length > 0).map(escapeRegExp);
+  const alt = names.length > 0 ? names.join('|') : DEFAULT_METHOD_NAMES.join('|');
+  return new RegExp(`\\.(?:${alt})\\s*[<(]`, 'g');
+}
 
 export class SpCodeLensProvider implements vscode.CodeLensProvider {
   private readonly emitter = new vscode.EventEmitter<void>();
@@ -29,11 +43,14 @@ export class SpCodeLensProvider implements vscode.CodeLensProvider {
     const hasPausedSession = isAnySessionPaused();
     if (!showWhenNotPaused && !hasPausedSession) return [];
 
+    const methods = cfg.get<string[]>('methodNames', DEFAULT_METHOD_NAMES);
+    const pattern = buildPattern(methods);
+
     const text = document.getText();
     const lenses: vscode.CodeLens[] = [];
     let m: RegExpExecArray | null;
-    PATTERN.lastIndex = 0;
-    while ((m = PATTERN.exec(text)) !== null) {
+    pattern.lastIndex = 0;
+    while ((m = pattern.exec(text)) !== null) {
       const startPos = document.positionAt(m.index);
       const range = new vscode.Range(startPos, startPos);
       const lens = new vscode.CodeLens(range, {

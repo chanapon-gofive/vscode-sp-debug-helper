@@ -53,12 +53,18 @@ async function copyParamsCommand(arg1?: vscode.Uri | unknown, arg2?: number): Pr
   const sql = toTSqlDeclareExec(result.spName, result.params, {
     sourceFile: vscode.workspace.asRelativePath(uri),
     sourceLine: line + 1,
+    commandType: result.commandType,
   });
 
   await vscode.env.clipboard.writeText(sql);
 
+  const kind = result.commandType === 'Text' ? 'SQL (Text)' : 'SP';
+  const shortName =
+    result.commandType === 'Text'
+      ? result.spName.replace(/\s+/g, ' ').trim().slice(0, 60) + (result.spName.length > 60 ? '…' : '')
+      : result.spName;
   const pick = await vscode.window.showInformationMessage(
-    `✓ Copy ${result.params.length} params จาก ${result.spName} แล้ว (ตัวแปร: ${result.paramVar})`,
+    `✓ Copy ${result.params.length} params จาก ${kind} ${shortName} แล้ว (ตัวแปร: ${result.paramVar})`,
     'แสดง preview',
     'ดู log',
   );

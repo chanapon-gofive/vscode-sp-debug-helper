@@ -1,9 +1,10 @@
 import * as vscode from 'vscode';
-import type { CapturedParam } from './sqlGen';
+import type { CapturedParam, SpCommandType } from './sqlGen';
 
 export type CaptureSuccess = {
   ok: true;
   spName: string;
+  commandType: SpCommandType;
   params: CapturedParam[];
   paramVar: string;
 };
@@ -45,14 +46,15 @@ export async function capture(uri: vscode.Uri, line: number): Promise<CaptureRes
   }
   log(`frameId = ${frameId}`);
 
-  const spName = await resolveSpName(uri, line, session, frameId);
-  if (!spName) {
+  const command = await resolveCommand(uri, line, session, frameId);
+  if (!command) {
     return {
       ok: false,
-      error: 'หา commandText/SP name ไม่เจอ — ตรวจว่ามี literal commandText: "[schema].[sp]" ใกล้ๆ',
+      error: 'หา commandText/SP name ไม่เจอ — ตรวจว่ามี literal commandText: "[schema].[sp]" ใกล้ๆ หรือ pause ที่ commandDefinition ในสโคป',
     };
   }
-  log(`spName = ${spName}`);
+  const { commandText: spName, commandType } = command;
+  log(`commandText = ${spName} (commandType=${commandType})`);
 
   const paramVar = await resolveParamVariable(session, frameId);
   if (!paramVar) {
@@ -81,7 +83,7 @@ export async function capture(uri: vscode.Uri, line: number): Promise<CaptureRes
   }
 
   log(`captured ${params.length} params successfully`);
-  return { ok: true, spName, params, paramVar };
+  return { ok: true, spName, commandType, params, paramVar };
 }
 
 async function resolveFrameId(session: vscode.DebugSession): Promise<number | null> {
@@ -105,12 +107,30 @@ async function resolveFrameId(session: vscode.DebugSession): Promise<number | nu
   }
 }
 
-async function resolveSpName(
+type ResolvedCommand = { commandText: string; commandType: SpCommandType };
+
+async function resolveCommand(
   uri: vscode.Uri,
   line: number,
   session: vscode.DebugSession,
   frameId: number,
-): Promise<string | null> {
+): Promise<ResolvedCommand | null> {
+  // 1. DAP eval — source of truth at a paused breakpoint, and the only way to get CommandType.
+  //    Note: at the call site `cmd.CommandText` is still empty (set inside the extension
+  //    method); the resolved value lives on `commandDefinition`, which is tried first.
+  for (const c of ['commandDefinition', 'cd', 'cmd', 'command']) {
+    const textRes = await safeEval(session, frameId, `${c}.CommandText`);
+    if (textRes === null || looksLikeEvalGarbage(textRes)) continue;
+    const commandText = stripDebuggerString(textRes);
+    if (commandText.trim().length === 0) continue;
+
+    const typeRes = await safeEval(session, frameId, `${c}.CommandType`);
+    const commandType = parseCommandType(typeRes);
+    log(`eval ${c}.CommandText → ${commandText} (CommandType raw=${typeRes ?? 'null'} → ${commandType})`);
+    return { commandText, commandType };
+  }
+
+  // 2. Static-scan fallback — literal `commandText: "..."` implies a stored procedure.
   try {
     const doc = await vscode.workspace.openTextDocument(uri);
     const start = Math.max(0, line - SCAN_LINES);
@@ -118,21 +138,26 @@ async function resolveSpName(
     const slice = doc.getText(new vscode.Range(start, 0, end, 0));
     const m = slice.match(COMMAND_TEXT_REGEX);
     if (m) {
-      log(`static-scan found commandText: "${m[1]}"`);
-      return m[1];
+      log(`static-scan found commandText: "${m[1]}" (assume StoredProcedure)`);
+      return { commandText: m[1], commandType: 'StoredProcedure' };
     }
   } catch (e) {
     log(`static scan failed: ${e instanceof Error ? e.message : String(e)}`);
   }
 
-  for (const c of ['commandDefinition', 'cd', 'cmd', 'command']) {
-    const res = await safeEval(session, frameId, `${c}.CommandText`);
-    if (res !== null && !looksLikeEvalGarbage(res)) {
-      log(`eval ${c}.CommandText → ${res}`);
-      return stripDebuggerString(res);
-    }
-  }
   return null;
+}
+
+// System.Data.CommandType: Text=1, StoredProcedure=4, TableDirect=512.
+// The debugger usually renders the enum by name, but tolerate the numeric form too.
+function parseCommandType(raw: string | null): SpCommandType {
+  if (raw === null || looksLikeEvalGarbage(raw)) return 'unknown';
+  const s = stripDebuggerString(raw).trim();
+  if (/StoredProcedure/i.test(s)) return 'StoredProcedure';
+  if (/\bText\b/i.test(s)) return 'Text';
+  if (s === '4') return 'StoredProcedure';
+  if (s === '1') return 'Text';
+  return 'unknown';
 }
 
 async function resolveParamVariable(
@@ -164,18 +189,15 @@ async function fetchParameterNames(
   paramVar: string,
 ): Promise<{ ok: true; names: string[] } | { ok: false; error: string; details?: string }> {
   const expr = `string.Join("${NAME_DELIMITER}", ${paramVar}.ParameterNames)`;
-  const raw = await safeEval(session, frameId, expr);
-  if (raw === null) {
-    return { ok: false, error: 'อ่าน ParameterNames ไม่สำเร็จ — eval failed' };
-  }
-  if (looksLikeEvalGarbage(raw)) {
+  // Read in full — a SP with many params can exceed the debugger's truncation limit,
+  // which would silently drop the trailing parameter names.
+  const joined = await evalFullString(session, frameId, expr);
+  if (joined === null) {
     return {
       ok: false,
-      error: 'debugger ไม่ยอม evaluate string.Join บน ParameterNames',
-      details: raw,
+      error: 'อ่าน ParameterNames ไม่สำเร็จ — debugger ไม่ยอม evaluate string.Join',
     };
   }
-  const joined = stripDebuggerString(raw);
   const names = joined.length === 0 ? [] : joined.split(NAME_DELIMITER);
   return { ok: true, names };
 }
@@ -203,29 +225,55 @@ async function fetchParamValueAndType(
     return { ok: true, value: null, type: 'null' };
   }
 
+  // The debugger truncates long `evaluate` results (~1000 chars) — and the truncated
+  // JSON string still has balanced quotes, so it parses fine but silently loses data.
+  // Read it in Substring() chunks via evalFullString to get the value in full.
   const valueExpr = `System.Text.Json.JsonSerializer.Serialize(${paramVar}.Get<object>("${safeName}"))`;
-  const valueRaw = await safeEval(session, frameId, valueExpr);
-
-  if (valueRaw !== null && !looksLikeEvalGarbage(valueRaw)) {
-    const jsonStr = stripDebuggerString(valueRaw);
+  const jsonStr = await evalFullString(session, frameId, valueExpr);
+  if (jsonStr !== null) {
     try {
-      const parsed = JSON.parse(jsonStr);
-      return { ok: true, value: parsed, type };
+      return { ok: true, value: JSON.parse(jsonStr), type };
     } catch (e) {
-      log(`JSON.parse failed for "${name}": ${e instanceof Error ? e.message : String(e)} (raw=${jsonStr.slice(0, 200)})`);
+      log(`JSON.parse failed for "${name}": ${e instanceof Error ? e.message : String(e)} (len=${jsonStr.length})`);
       // fall through to ToString fallback
     }
   } else {
-    log(`Serialize fallback for "${name}": ${valueRaw?.slice(0, 200) ?? '(null)'}`);
+    log(`Serialize/chunk read failed for "${name}", trying ToString`);
   }
 
-  // Fallback: ToString()
+  // Fallback: ToString() — also read in full
   const toStringExpr = `${paramVar}.Get<object>("${safeName}").ToString()`;
-  const tsRaw = await safeEval(session, frameId, toStringExpr);
-  if (tsRaw === null || looksLikeEvalGarbage(tsRaw)) {
+  const tsFull = await evalFullString(session, frameId, toStringExpr);
+  if (tsFull === null) {
     return { ok: false, error: `อ่าน value ของ "${name}" ไม่สำเร็จ (ทั้ง Serialize และ ToString fail)` };
   }
-  return { ok: true, value: stripDebuggerString(tsRaw), type };
+  return { ok: true, value: tsFull, type };
+}
+
+// Max chars per chunk — kept well under the debugger's evaluate-result truncation limit.
+const MAX_EVAL_CHUNK = 500;
+
+// Read a debuggee string expression in full, working around the debugger truncating
+// long evaluate results. Reads `.Length` then concatenates `.Substring(i, n)` chunks.
+async function evalFullString(
+  session: vscode.DebugSession,
+  frameId: number,
+  stringExpr: string,
+): Promise<string | null> {
+  const lenRaw = await safeEval(session, frameId, `(${stringExpr}).Length`);
+  if (lenRaw === null || looksLikeEvalGarbage(lenRaw)) return null;
+  const len = Number.parseInt(stripDebuggerString(lenRaw).trim(), 10);
+  if (!Number.isFinite(len) || len < 0) return null;
+  if (len === 0) return '';
+
+  let out = '';
+  for (let i = 0; i < len; i += MAX_EVAL_CHUNK) {
+    const n = Math.min(MAX_EVAL_CHUNK, len - i);
+    const part = await safeEval(session, frameId, `(${stringExpr}).Substring(${i}, ${n})`);
+    if (part === null || looksLikeEvalGarbage(part)) return null;
+    out += stripDebuggerString(part);
+  }
+  return out;
 }
 
 async function safeEval(

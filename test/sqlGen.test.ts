@@ -158,4 +158,47 @@ describe('toTSqlDeclareExec — block assembly', () => {
     expect(sql).toContain('    @B = @B,');
     expect(sql).toContain('    @C = @C;');
   });
+
+  it('StoredProcedure commandType still emits EXEC', () => {
+    const params: CapturedParam[] = [{ Name: 'TenantId', Value: 1, Type: 'System.Int32' }];
+    const sql = toTSqlDeclareExec('[s].[p]', params, {
+      capturedAt: fixedDate,
+      commandType: 'StoredProcedure',
+    });
+    expect(sql).toContain('DECLARE @TenantId int = 1;');
+    expect(sql).toContain('EXEC [s].[p]');
+    expect(sql).toContain('    @TenantId = @TenantId;');
+  });
+
+  it('Text commandType emits DECLARE + raw SQL, no EXEC', () => {
+    const query =
+      'SELECT ao.* FROM AssessmentObjectives ao WHERE ao.KeyId = @KeyId AND ao.SetId = @SetId';
+    const params: CapturedParam[] = [
+      { Name: 'KeyId', Value: 42, Type: 'System.Int32' },
+      { Name: 'SetId', Value: 7, Type: 'System.Int32' },
+    ];
+    const sql = toTSqlDeclareExec(query, params, {
+      capturedAt: fixedDate,
+      commandType: 'Text',
+    });
+    expect(sql).toContain('DECLARE @KeyId int = 42;');
+    expect(sql).toContain('DECLARE @SetId int = 7;');
+    expect(sql).toContain(query);
+    expect(sql).not.toContain('EXEC');
+  });
+
+  it('Text commandType with no params emits just the raw SQL', () => {
+    const query = 'SELECT GETDATE()';
+    const sql = toTSqlDeclareExec(query, [], { capturedAt: fixedDate, commandType: 'Text' });
+    expect(sql).toContain(query);
+    expect(sql).not.toContain('EXEC');
+    expect(sql).not.toContain('DECLARE');
+  });
+
+  it('Text commandType preserves multi-line SQL', () => {
+    const query = 'SELECT *\nFROM T\nWHERE id = @id';
+    const params: CapturedParam[] = [{ Name: 'id', Value: 1, Type: 'System.Int32' }];
+    const sql = toTSqlDeclareExec(query, params, { capturedAt: fixedDate, commandType: 'Text' });
+    expect(sql).toContain('SELECT *\nFROM T\nWHERE id = @id');
+  });
 });

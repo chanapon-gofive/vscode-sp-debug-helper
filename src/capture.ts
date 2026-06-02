@@ -63,7 +63,7 @@ export async function capture(uri: vscode.Uri, line: number): Promise<CaptureRes
       error: 'หา DynamicParameters ใน scope ไม่เจอ — ปรับ spDebugHelper.candidateVariableNames ใน settings',
     };
   }
-  log(`paramVar = ${paramVar}`);
+  log(`paramVar = ${paramVar} (accessor)`);
 
   const namesResult = await fetchParameterNames(session, frameId, paramVar);
   if (!namesResult.ok) return namesResult;
@@ -178,7 +178,33 @@ async function resolveParamVariable(
     const res = await safeEval(session, frameId, `${name}.GetType().FullName`);
     if (res === null) continue;
     if (looksLikeEvalGarbage(res)) continue;
-    if (res.includes('DynamicParameters')) return name;
+    if (!res.includes('DynamicParameters')) continue;
+
+    // `name` is a DynamicParameters-ish object, but the actual Dapper `DynamicParameters`
+    // (the one exposing `.ParameterNames`) may be wrapped in a private field — e.g.
+    // empeo's `SafeDynamicParameters` holds it in `_inner`. Probe for the accessor that
+    // actually resolves `.ParameterNames`, so both name fetching and `.Get<>()` go
+    // through the same expression.
+    const accessor = await resolveDynamicParamsAccessor(session, frameId, name);
+    if (accessor) return accessor;
+  }
+  return null;
+}
+
+// Common field names a wrapper might use to hold the real Dapper DynamicParameters.
+const INNER_ACCESSORS = ['_inner', 'inner', 'parameters', '_parameters', 'Parameters'];
+
+async function resolveDynamicParamsAccessor(
+  session: vscode.DebugSession,
+  frameId: number,
+  name: string,
+): Promise<string | null> {
+  const candidates = [name, ...INNER_ACCESSORS.map((f) => `${name}.${f}`)];
+  for (const accessor of candidates) {
+    const probe = await safeEval(session, frameId, `${accessor}.ParameterNames`);
+    if (probe === null || looksLikeEvalGarbage(probe)) continue;
+    if (accessor !== name) log(`resolved DynamicParameters via wrapper accessor: ${accessor}`);
+    return accessor;
   }
   return null;
 }
@@ -193,6 +219,12 @@ async function fetchParameterNames(
   // which would silently drop the trailing parameter names.
   const joined = await evalFullString(session, frameId, expr);
   if (joined === null) {
+    // Diagnostic: capture the debugger's *raw* answer for both the string.Join call
+    // and the bare property, so we can tell a func-eval refusal ("target process is
+    // running") apart from an overload-resolution / CS error.
+    log(`fetchParameterNames failed for paramVar="${paramVar}". probing raw debugger responses:`);
+    log(`  raw [${expr}] → ${await evalRaw(session, frameId, expr)}`);
+    log(`  raw [${paramVar}.ParameterNames] → ${await evalRaw(session, frameId, `${paramVar}.ParameterNames`)}`);
     return {
       ok: false,
       error: 'อ่าน ParameterNames ไม่สำเร็จ — debugger ไม่ยอม evaluate string.Join',
@@ -261,9 +293,15 @@ async function evalFullString(
   stringExpr: string,
 ): Promise<string | null> {
   const lenRaw = await safeEval(session, frameId, `(${stringExpr}).Length`);
-  if (lenRaw === null || looksLikeEvalGarbage(lenRaw)) return null;
+  if (lenRaw === null || looksLikeEvalGarbage(lenRaw)) {
+    log(`evalFullString: .Length null/garbage for [${stringExpr.slice(0, 80)}] → ${JSON.stringify(lenRaw)}`);
+    return null;
+  }
   const len = Number.parseInt(stripDebuggerString(lenRaw).trim(), 10);
-  if (!Number.isFinite(len) || len < 0) return null;
+  if (!Number.isFinite(len) || len < 0) {
+    log(`evalFullString: .Length not numeric for [${stringExpr.slice(0, 80)}] → ${JSON.stringify(lenRaw)}`);
+    return null;
+  }
   if (len === 0) return '';
 
   let out = '';
@@ -291,6 +329,26 @@ async function safeEval(
   } catch (e) {
     log(`eval threw for [${expression.slice(0, 80)}...]: ${e instanceof Error ? e.message : String(e)}`);
     return null;
+  }
+}
+
+// Like safeEval but never swallows the outcome — returns a human-readable description
+// of exactly what the debugger did (result string, or the thrown DAP error message).
+// For diagnostics only.
+async function evalRaw(
+  session: vscode.DebugSession,
+  frameId: number,
+  expression: string,
+): Promise<string> {
+  try {
+    const r = (await session.customRequest('evaluate', {
+      expression,
+      frameId,
+      context: 'watch',
+    })) as EvalResponse;
+    return `result=${JSON.stringify(r.result ?? null)} (type=${r.type ?? '?'}, varsRef=${r.variablesReference ?? 0})`;
+  } catch (e) {
+    return `THREW: ${e instanceof Error ? e.message : String(e)}`;
   }
 }
 

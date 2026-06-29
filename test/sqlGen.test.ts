@@ -51,6 +51,24 @@ describe('toSqlLiteral — type mapping', () => {
     ).toBe("'2026-05-27 10:30:00'");
   });
 
+  it('DateTime strips trailing timezone offset (+07:00)', () => {
+    expect(
+      toSqlLiteral({ Name: 'X', Value: '2026-06-27 14:00:00+07:00', Type: 'System.DateTime' }),
+    ).toEqual({ sqlType: 'datetime', literal: "'2026-06-27 14:00:00'" });
+  });
+
+  it('DateTime strips negative offset without colon (-0500)', () => {
+    expect(
+      toSqlLiteral({ Name: 'X', Value: '2026-06-27T14:00:00-0500', Type: 'System.DateTime' }).literal,
+    ).toBe("'2026-06-27 14:00:00'");
+  });
+
+  it('DateTimeOffset keeps the offset', () => {
+    expect(
+      toSqlLiteral({ Name: 'X', Value: '2026-06-27 14:00:00+07:00', Type: 'System.DateTimeOffset' }),
+    ).toEqual({ sqlType: 'datetimeoffset', literal: "'2026-06-27 14:00:00+07:00'" });
+  });
+
   it('Guid → quoted, strip braces', () => {
     expect(
       toSqlLiteral({

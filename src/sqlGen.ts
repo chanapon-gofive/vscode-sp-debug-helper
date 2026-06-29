@@ -99,9 +99,9 @@ export function toSqlLiteral(p: CapturedParam): SqlLiteral {
     case 'System.Char':
       return { sqlType: 'nvarchar(max)', literal: stringLit(String(p.Value)) };
     case 'System.DateTime':
-      return { sqlType: 'datetime', literal: dateTimeLit(p.Value) };
+      return { sqlType: 'datetime', literal: dateTimeLit(p.Value, false) };
     case 'System.DateTimeOffset':
-      return { sqlType: 'datetimeoffset', literal: dateTimeLit(p.Value) };
+      return { sqlType: 'datetimeoffset', literal: dateTimeLit(p.Value, true) };
     case 'System.TimeSpan':
       return { sqlType: 'time', literal: timeLit(p.Value) };
     case 'System.Guid':
@@ -134,9 +134,15 @@ function stringLit(s: string): string {
   return `N'${s.replace(/'/g, "''")}'`;
 }
 
-function dateTimeLit(v: unknown): string {
+function dateTimeLit(v: unknown, keepOffset: boolean): string {
   const s = typeof v === 'string' ? v : String(v);
-  const cleaned = s.replace(/[Tt]/, ' ').replace(/Z$/, '');
+  let cleaned = s.replace(/[Tt]/, ' ').replace(/Z$/, '');
+  // SQL Server `datetime` cannot parse a timezone offset (e.g. "+07:00") and
+  // throws "Conversion failed when converting date and/or time...". `datetimeoffset`
+  // accepts it, so only strip the offset when targeting plain `datetime`.
+  if (!keepOffset) {
+    cleaned = cleaned.replace(/\s*[+-]\d{2}:?\d{2}$/, '');
+  }
   return `'${cleaned.replace(/'/g, "''")}'`;
 }
 
